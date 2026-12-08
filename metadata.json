@@ -1,0 +1,6 @@
+{
+  "name": "Dashboard PTS - Veepee Stock Analysis",
+  "description": "Expert logistics dashboard for PTS stock analysis, reliability KPIs, exclusion tracking, and multi-PTS isolation conforming to Veepee design standards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

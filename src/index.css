@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #F8FAFC;
+    color: #0F172A;
+  }
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom Veepee color utilities */
+.bg-veepee-pink {
+  background-color: #EC008C;
+}
+.text-veepee-pink {
+  color: #EC008C;
+}
+.border-veepee-pink {
+  border-color: #EC008C;
+}
+
+.bg-veepee-purple {
+  background-color: #8237FA;
+}
+.text-veepee-purple {
+  color: #8237FA;
+}
+
+.bg-veepee-blue {
+  background-color: #0014FA;
+}
+.text-veepee-blue {
+  color: #0014FA;
+}
