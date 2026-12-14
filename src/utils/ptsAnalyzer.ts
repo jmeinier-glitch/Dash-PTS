@@ -4,135 +4,127 @@ export interface RawRow {
   [key: string]: any;
 }
 
-export interface AnalysisResult {
-  totalInitialPalettes: number;
-  excludedCount: number;
-  excludedPercentage: number;
-  totalWithoutPtsCount: number;
-  partialWithoutPtsCount: number;
-  analyzedPalettesCount: number;
-  monoPtsCount: number;
-  multiPtsCount: number;
-  globalReliabilityPercentage: number;
-  kpiByType: { type: string; code: number; total: number; reliable: number; percentage: number }[];
-  kpiByZone: { zone: string; total: number; reliable: number; percentage: number }[];
-  kpiByPrefix: { prefix: string; total: number; reliable: number; percentage: number }[];
-  allGroupsList: string[];
-  allAnalyzedPalettes: {
-    paletteId: string;
-    location: string;
-    ptsType: string;
-    ptsTypeCode: number;
-    isMono: boolean;
-    groupCount: number;
-    groups: string[];
-    creationDate: string;
-    timestamp: number;
-    prefix: string;
-    zone: string;
-  }[];
-  multiPtsPalettes: {
-    paletteId: string;
-    location: string;
-    zone: string;
-    ptsType: string;
-    creationDate: string;
-    timestamp: number;
-    groupCount: number;
-    groups: string[];
-    ageInDays: number;
-    seniorityCategory: 'recent' | 'active' | 'dormant';
-  }[];
-  excludedPalettes: {
-    paletteId: string;
-    reason: string;
-    exclusionType: 'total' | 'partial';
-  }[];
+export interface TypeMetric {
+  code: number;
+  name: string;
+  total: number;
+  monoCount: number;
+  percentage: number;
 }
 
-// Helper to clean and check empty strings
-function isEmptyVal(val: any): boolean {
+export interface PaletteRecord {
+  paletteId: string;
+  locations: string;
+  ptsTypesList: string;
+  ptsTypeCodes: number[];
+  status: 'MONO' | 'MULTI' | 'EXCLUE (Sans PTS)';
+  groups: string;
+  groupsArray?: string[];
+  groupsTooltip?: string;
+  creationDate: string;
+  timestamp: number;
+  isExcluded: boolean;
+  isMono: boolean;
+}
+
+export interface BoxRecord {
+  boxId: string;
+  palettes: string;
+  locations: string;
+  ptsTypesList: string;
+  ptsTypeCodes: number[];
+  ptsIdCount: number;
+  ptsIdsList: string;
+  ptsIdsTooltip?: string;
+  creationDate: string;
+  timestamp: number;
+}
+
+export interface CartonRecord {
+  pallet: string;
+  box: string;
+  location: string;
+  ptsGroups: string;
+  ptsTypes: string;
+  statutCarton: 'MONO' | 'MULTI' | 'SANS PTS';
+  creationDate: string;
+}
+
+export interface CartonMultiDetailRecord {
+  box: string;
+  pallet: string;
+  location: string;
+  ptsTypes: string;
+  ptsId: string;
+  ptsGroup: string;
+  nbPieces: number;
+  pourcentage: number;
+  creationDate: string;
+}
+
+export interface AnalysisResult {
+  totalPalettes: number;
+  paletteWithoutPtsCount: number;
+  paletteWithoutPtsPercentage: number;
+  validPalettesCount: number;
+  paletteMonoCount: number;
+  paletteMonoPercentage: number;
+  paletteTypes: TypeMetric[];
+
+  totalBoxes: number;
+  cartonWithoutPtsCount: number;
+  cartonWithoutPtsPercentage: number;
+  validCartonsCount: number;
+  cartonMonoCount: number;
+  cartonMonoPercentage: number;
+  cartonTypes: TypeMetric[];
+
+  allPalettes: PaletteRecord[];
+  multiPtsPalettes: PaletteRecord[];
+  multiPtsBoxes: BoxRecord[];
+  cartonRecords: CartonRecord[];
+  cartonMultiDetailRecords: CartonMultiDetailRecord[];
+}
+
+// 1. Utility functions required strictly
+export function isEmpty(val: any): boolean {
   if (val === null || val === undefined) return true;
   const str = String(val).trim();
-  return str === '' || str.toLowerCase() === 'nan' || str.toLowerCase() === 'null';
+  return str === '' || str.toLowerCase() === 'nan' || str.toLowerCase() === 'null' || Number.isNaN(val);
 }
 
-// Date parsing and formatting helper (DD/MM/YYYY + timestamp for sorting)
-function parseAndFormatDate(val: any): { displayDate: string; timestamp: number } {
-  if (isEmptyVal(val)) {
-    return { displayDate: '-', timestamp: 0 };
-  }
-  // If Excel serial number
+export function parsePtsType(val: any): { code: number; label: string } | null {
+  if (isEmpty(val)) return null;
+  const num = Math.trunc(Number(val));
+  if (num === 1) return { code: 1, label: 'SUPPLIER (1)' };
+  if (num === 3) return { code: 3, label: 'REINJECTION (3)' };
+  if (num === 4) return { code: 4, label: 'OFFLINE (4)' };
+  if (num === 5) return { code: 5, label: 'ONLINE (5)' };
+  return null;
+}
+
+function formatDate(val: any): { displayDate: string; timestamp: number } {
+  if (isEmpty(val)) return { displayDate: '-', timestamp: 0 };
   if (typeof val === 'number') {
     const d = new Date((val - (25567 + 2)) * 86400 * 1000);
     if (!isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
       const day = String(d.getDate()).padStart(2, '0');
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const year = d.getFullYear();
-      return { displayDate: `${day}/${month}/${year}`, timestamp: d.getTime() };
+      return { displayDate: `${y}-${m}-${day}`, timestamp: d.getTime() };
     }
   }
   const str = String(val).trim();
   const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
     const day = String(parsed.getDate()).padStart(2, '0');
-    const month = String(parsed.getMonth() + 1).padStart(2, '0');
-    const year = parsed.getFullYear();
-    return { displayDate: `${day}/${month}/${year}`, timestamp: parsed.getTime() };
+    return { displayDate: `${y}-${m}-${day}`, timestamp: parsed.getTime() };
   }
   return { displayDate: str, timestamp: 0 };
 }
 
-// Helper to format PTS Type (Orientation du stock)
-function formatPtsType(rawType: any): { code: number; label: string } {
-  const str = String(rawType || '').trim().toUpperCase();
-  if (str.includes('1') || str.includes('SUPPLIER') || str.includes('RETURN')) {
-    return { code: 1, label: '1 (SUPPLIER RETURN)' };
-  }
-  if (str.includes('3') || str.includes('REINJ')) {
-    return { code: 3, label: '3 (REINJ)' };
-  }
-  if (str.includes('4') || str.includes('OFFLINE')) {
-    return { code: 4, label: '4 (OFFLINE)' };
-  }
-  if (str.includes('5') || str.includes('ONLINE')) {
-    return { code: 5, label: '5 (ONLINE)' };
-  }
-
-  const num = parseInt(str, 10);
-  if (!isNaN(num)) {
-    if (num === 1) return { code: 1, label: '1 (SUPPLIER RETURN)' };
-    if (num === 3) return { code: 3, label: '3 (REINJ)' };
-    if (num === 4) return { code: 4, label: '4 (OFFLINE)' };
-    if (num === 5) return { code: 5, label: '5 (ONLINE)' };
-    return { code: num, label: `${num} (${str})` };
-  }
-
-  return { code: 99, label: `99 (${str || 'STANDARD'})` };
-}
-
-// Helper to determine Zone
-function determineZone(location: string): string {
-  if (!location) return 'Autres';
-  const locUpper = location.trim().toUpperCase();
-  if (locUpper.startsWith('A1')) return 'Zone A1';
-  if (locUpper.startsWith('A2')) return 'Zone A2';
-  if (locUpper.startsWith('D1')) return 'Zone D1';
-  if (locUpper.startsWith('BK')) return 'Zone BK';
-  if (locUpper.includes('COMP')) return 'Zone COMP';
-  return 'Autres';
-}
-
-// Helper to determine Prefix
-function determinePrefix(paletteId: string): string {
-  if (!paletteId) return 'Autres';
-  const cleanId = String(paletteId).trim();
-  if (cleanId.startsWith('20')) return '20';
-  if (cleanId.startsWith('33')) return '33';
-  return 'Autres';
-}
-
-// Auto-detect columns
 function findColumn(headers: string[], candidates: string[]): string | null {
   for (const candidate of candidates) {
     const found = headers.find(h => h.toLowerCase().replace(/[^a-z0-9]/g, '') === candidate.toLowerCase().replace(/[^a-z0-9]/g, ''));
@@ -147,292 +139,558 @@ function findColumn(headers: string[], candidates: string[]): string | null {
 
 export function processPtsData(rawData: RawRow[]): AnalysisResult {
   if (!rawData || rawData.length === 0) {
-    throw new Error("Le fichier Excel est vide ou invalide.");
+    throw new Error("Le fichier source est vide ou invalide.");
   }
 
   const headers = Object.keys(rawData[0]);
 
-  const colLocation = findColumn(headers, ['location', 'emplacement', 'loc', 'zone_loc']) || headers[1] || 'location';
-  const colPalette = findColumn(headers, ['palette', 'palette_id', 'lpn', 'license_plate', 'container', 'pallet', 'id', 'code_palette']) || headers[0] || 'palette';
-  const colGroupId = findColumn(headers, ['wms_pts_group_id', 'pts_group_id', 'group_id', 'wms_pts_group', 'ptsgroup']) || 'wms_pts_group_id';
+  const colLocation = findColumn(headers, ['location', 'emplacement', 'loc']) || headers[1] || 'location';
+  const colPalette = findColumn(headers, ['pallet', 'palette', 'palette_id', 'lpn', 'container']) || headers[0] || 'pallet';
+  const colBox = findColumn(headers, ['box', 'box_id', 'carton', 'carton_id']) || 'box';
+  const colGroupId = findColumn(headers, ['wms_pts_group_id', 'pts_group_id', 'group_id']) || 'wms_pts_group_id';
   const colPtsId = findColumn(headers, ['wms_pts_id', 'pts_id', 'ptsid', 'wms_pts']) || 'wms_pts_id';
-  const colPtsType = findColumn(headers, ['wms_pts_type', 'pts_type', 'type', 'ptstype']) || 'wms_pts_type';
-  const colCreationDate = findColumn(headers, ['creation_date', 'date_creation', 'created_at', 'date', 'creationdate']) || 'creation_date';
+  const colPtsType = findColumn(headers, ['wms_pts_type', 'pts_type', 'type']) || 'wms_pts_type';
+  const colCreationDate = findColumn(headers, ['creation_date', 'creation date', 'date_creation', 'created_at', 'date']) || 'creation_date';
 
-  // Step 1: Nettoyer les données -> ignorer les lignes où location est vide
-  const cleanedRows = rawData.filter(row => {
-    const loc = row[colLocation];
-    return !isEmptyVal(loc);
-  });
+  // 2. Nettoyage initial : ignorer totalement toute ligne où location est vide
+  const cleanedRows = rawData.filter(row => !isEmpty(row[colLocation]));
 
-  // Group by palette identifier
+  // ==========================================
+  // 3. AGRÉGATION PALETTES
+  // ==========================================
   const paletteMap = new Map<string, RawRow[]>();
   cleanedRows.forEach(row => {
-    const palId = String(row[colPalette] || 'UNKNOWN_PALETTE').trim();
-    if (!paletteMap.has(palId)) {
-      paletteMap.set(palId, []);
+    const palId = String(row[colPalette] || '').trim();
+    if (!isEmpty(palId)) {
+      if (!paletteMap.has(palId)) paletteMap.set(palId, []);
+      paletteMap.get(palId)!.push(row);
     }
-    paletteMap.get(palId)!.push(row);
   });
 
-  const totalInitialPalettes = paletteMap.size;
-  let totalWithoutPtsCount = 0;
-  let partialWithoutPtsCount = 0;
-  const excludedPalettes: AnalysisResult['excludedPalettes'] = [];
-  const validPalettesMap = new Map<string, RawRow[]>();
+  const totalPalettes = paletteMap.size;
+  let paletteWithoutPtsCount = 0;
+  const allPalettes: PaletteRecord[] = [];
+  const validPalettesMap = new Map<string, { ptsGroups: Set<string>; ptsTypes: Set<number>; rows: RawRow[] }>();
 
-  // Step 2: Exclure les palettes "Sans PTS" (Total vs Partiel)
   paletteMap.forEach((rows, palId) => {
-    let incompleteRowsCount = 0;
-    for (const row of rows) {
-      const grp = row[colGroupId];
-      const ptsId = row[colPtsId];
-      if (isEmptyVal(grp) || isEmptyVal(ptsId)) {
-        incompleteRowsCount++;
+    let hasMissingPtsId = false;
+    let hasMissingPtsGroup = false;
+    const ptsGroupsSet = new Set<string>();
+    const ptsTypesSet = new Set<number>();
+    const locationsSet = new Set<string>();
+    let earliestTimestamp = Infinity;
+    let earliestDateStr = '-';
+    const boxGroupMap = new Map<string, string>(); // boxId -> groupId
+
+    rows.forEach(row => {
+      const pId = row[colPtsId];
+      const gId = row[colGroupId];
+      const bVal = row[colBox];
+      const loc = row[colLocation];
+      const tVal = row[colPtsType];
+      const dVal = row[colCreationDate];
+
+      if (isEmpty(pId)) hasMissingPtsId = true;
+      if (isEmpty(gId)) hasMissingPtsGroup = true;
+
+      if (!isEmpty(gId)) ptsGroupsSet.add(String(gId).trim());
+      if (!isEmpty(bVal) && !isEmpty(gId)) {
+        boxGroupMap.set(String(bVal).trim(), String(gId).trim());
       }
-    }
-
-    if (incompleteRowsCount > 0) {
-      const exclusionType: 'total' | 'partial' = incompleteRowsCount === rows.length ? 'total' : 'partial';
-      if (exclusionType === 'total') {
-        totalWithoutPtsCount++;
-      } else {
-        partialWithoutPtsCount++;
+      if (!isEmpty(tVal)) {
+        const parsed = parsePtsType(tVal);
+        if (parsed) ptsTypesSet.add(parsed.code);
       }
-      const reason = exclusionType === 'total' ? 'Totalement sans PTS (toutes lignes vides)' : 'Partiellement sans PTS (lignes incomplètes)';
-      excludedPalettes.push({ paletteId: palId, reason, exclusionType });
-    } else {
-      validPalettesMap.set(palId, rows);
-    }
-  });
+      if (!isEmpty(loc)) locationsSet.add(String(loc).trim());
 
-  const excludedCount = excludedPalettes.length;
-  const analyzedPalettesCount = validPalettesMap.size;
-  const excludedPercentage = totalInitialPalettes > 0 ? Number(((excludedCount / totalInitialPalettes) * 100).toFixed(1)) : 0;
-
-  // Find max timestamp to compute age relative to file's most recent date
-  let maxTimestamp = 0;
-  paletteMap.forEach(rows => {
-    rows.forEach(r => {
-      const ts = parseAndFormatDate(r[colCreationDate]).timestamp;
-      if (ts > maxTimestamp) maxTimestamp = ts;
+      const dtInfo = formatDate(dVal);
+      if (dtInfo.timestamp > 0 && dtInfo.timestamp < earliestTimestamp) {
+        earliestTimestamp = dtInfo.timestamp;
+        earliestDateStr = dtInfo.displayDate;
+      }
     });
-  });
-  const refTime = maxTimestamp > 0 ? maxTimestamp : Date.now();
 
-  // Analyze valid palettes
-  let monoPtsCount = 0;
-  let multiPtsCount = 0;
-  const allAnalyzedPalettes: AnalysisResult['allAnalyzedPalettes'] = [];
-  const multiPtsPalettes: AnalysisResult['multiPtsPalettes'] = [];
-  const groupsSet = new Set<string>();
+    const isExcludedForGroupKpi = hasMissingPtsId || hasMissingPtsGroup;
+    if (isExcludedForGroupKpi) paletteWithoutPtsCount++;
 
-  const typeStats = new Map<number, { label: string; total: number; reliable: number }>();
-  const zoneStats = new Map<string, { total: number; reliable: number }>();
-  const prefixStats = new Map<string, { total: number; reliable: number }>();
+    const locationsStr = Array.from(locationsSet).join(', ');
 
-  validPalettesMap.forEach((rows, palId) => {
-    const uniqueGroups = Array.from(new Set(rows.map(r => String(r[colGroupId]).trim())));
-    uniqueGroups.forEach(g => groupsSet.add(g));
+    // Calculate carton-level distribution of wms_pts_group_id on this palette
+    const groupCartonCounts = new Map<string, number>();
+    boxGroupMap.forEach((groupId) => {
+      groupCartonCounts.set(groupId, (groupCartonCounts.get(groupId) || 0) + 1);
+    });
 
-    const groupCount = uniqueGroups.length;
-    const isMono = groupCount === 1;
+    const totalCartonsWithGroup = boxGroupMap.size;
+    let groupsStr = '-';
+    let groupsTooltip = '-';
 
-    if (isMono) {
-      monoPtsCount++;
-    } else {
-      multiPtsCount++;
+    if (totalCartonsWithGroup > 0) {
+      const sortedGroups = Array.from(groupCartonCounts.entries()).map(([gId, count]) => {
+        const pct = Math.round((count / totalCartonsWithGroup) * 100);
+        return { gId, count, pct };
+      }).sort((a, b) => b.count - a.count);
+
+      groupsStr = sortedGroups.map(item => `${item.gId} (${item.pct}%)`).join(', ');
+      groupsTooltip = `${sortedGroups.map(item => `${item.gId} : ${item.count} carton${item.count > 1 ? 's' : ''}`).join(' | ')} (Total : ${totalCartonsWithGroup} carton${totalCartonsWithGroup > 1 ? 's' : ''})`;
+    } else if (ptsGroupsSet.size > 0) {
+      groupsStr = Array.from(ptsGroupsSet).join(', ');
+      groupsTooltip = `Groupes présents : ${groupsStr}`;
     }
 
-    const firstRow = rows[0];
-    const location = String(firstRow[colLocation] || '').trim();
-    const rawType = firstRow[colPtsType];
-    const formattedType = formatPtsType(rawType);
-    
-    const dateInfo = parseAndFormatDate(firstRow[colCreationDate]);
-    const zone = determineZone(location);
-    const prefix = determinePrefix(palId);
+    const ptsTypesLabels = Array.from(ptsTypesSet).map(c => {
+      if (c === 1) return 'SUPPLIER (1)';
+      if (c === 3) return 'REINJECTION (3)';
+      if (c === 4) return 'OFFLINE (4)';
+      if (c === 5) return 'ONLINE (5)';
+      return String(c);
+    }).join(', ');
 
-    const ageInDays = Math.max(0, Math.floor((refTime - dateInfo.timestamp) / (1000 * 60 * 60 * 24)));
-    const seniorityCategory: 'recent' | 'active' | 'dormant' = ageInDays < 7 ? 'recent' : (ageInDays <= 30 ? 'active' : 'dormant');
+    let status: 'MONO' | 'MULTI' | 'EXCLUE (Sans PTS)' = 'EXCLUE (Sans PTS)';
+    let isMono = false;
 
-    allAnalyzedPalettes.push({
+    if (!isExcludedForGroupKpi) {
+      isMono = ptsGroupsSet.size === 1;
+      status = isMono ? 'MONO' : 'MULTI';
+    }
+
+    const paletteRecord: PaletteRecord = {
       paletteId: palId,
-      location,
-      ptsType: formattedType.label,
-      ptsTypeCode: formattedType.code,
+      locations: locationsStr || '-',
+      ptsTypesList: ptsTypesLabels || 'SUPPLIER (1)',
+      ptsTypeCodes: Array.from(ptsTypesSet),
+      status,
+      groups: groupsStr,
+      groupsArray: Array.from(ptsGroupsSet),
+      groupsTooltip,
+      creationDate: earliestDateStr,
+      timestamp: earliestTimestamp === Infinity ? 0 : earliestTimestamp,
+      isExcluded: isExcludedForGroupKpi,
       isMono,
-      groupCount,
-      groups: uniqueGroups,
-      creationDate: dateInfo.displayDate,
-      timestamp: dateInfo.timestamp,
-      prefix,
-      zone,
+    };
+
+    allPalettes.push(paletteRecord);
+
+    if (!isExcludedForGroupKpi) {
+      validPalettesMap.set(palId, { ptsGroups: ptsGroupsSet, ptsTypes: ptsTypesSet, rows });
+    }
+  });
+
+  const paletteWithoutPtsPercentage = totalPalettes > 0 ? Number(((paletteWithoutPtsCount / totalPalettes) * 100).toFixed(1)) : 0;
+  const validPalettesCount = validPalettesMap.size;
+
+  let paletteMonoCount = 0;
+  validPalettesMap.forEach(val => {
+    if (val.ptsGroups.size === 1) paletteMonoCount++;
+  });
+
+  const paletteMonoPercentage = validPalettesCount > 0 ? Number(((paletteMonoCount / validPalettesCount) * 100).toFixed(1)) : 0;
+
+  // PTS Type breakdown for palettes
+  const paletteTypes: TypeMetric[] = [1, 3, 4, 5].map(code => {
+    const name = code === 1 ? 'SUPPLIER (1)' : code === 3 ? 'REINJECTION (3)' : code === 4 ? 'OFFLINE (4)' : 'ONLINE (5)';
+    let totalType = 0;
+    let monoType = 0;
+
+    validPalettesMap.forEach(val => {
+      if (val.ptsTypes.has(code)) {
+        totalType++;
+        if (val.ptsGroups.size === 1) monoType++;
+      }
     });
 
-    if (!isMono) {
-      multiPtsPalettes.push({
-        paletteId: palId,
-        location,
-        zone,
-        ptsType: formattedType.label,
-        creationDate: dateInfo.displayDate,
-        timestamp: dateInfo.timestamp,
-        groupCount,
-        groups: uniqueGroups,
-        ageInDays,
-        seniorityCategory,
+    return {
+      code,
+      name,
+      total: totalType,
+      monoCount: monoType,
+      percentage: totalType > 0 ? Number(((monoType / totalType) * 100).toFixed(1)) : 0,
+    };
+  });
+
+  // ==========================================
+  // 4. AGRÉGATION CARTONS / BOX
+  // ==========================================
+  const boxesMap = new Map<string, { 
+    hasMissingPtsId: boolean; 
+    ptsIds: Set<string>; 
+    ptsTypes: Set<number>; 
+    palettes: Set<string>; 
+    locations: Set<string>; 
+    earliestTimestamp: number; 
+    earliestDateStr: string 
+  }>();
+
+  cleanedRows.forEach(row => {
+    const boxVal = row[colBox];
+    if (isEmpty(boxVal)) return; // Ignorer complètement si box est vide
+    const boxKey = String(boxVal).trim();
+    if (!boxesMap.has(boxKey)) {
+      boxesMap.set(boxKey, { 
+        hasMissingPtsId: false, 
+        ptsIds: new Set(), 
+        ptsTypes: new Set(), 
+        palettes: new Set(), 
+        locations: new Set(), 
+        earliestTimestamp: Infinity, 
+        earliestDateStr: '-' 
       });
     }
+    const boxObj = boxesMap.get(boxKey)!;
+    const pId = row[colPtsId];
+    const tVal = row[colPtsType];
+    const palId = row[colPalette];
+    const loc = row[colLocation];
+    const dVal = row[colCreationDate];
 
-    // Type stats (KPI 3)
-    if (!typeStats.has(formattedType.code)) {
-      typeStats.set(formattedType.code, { label: formattedType.label, total: 0, reliable: 0 });
+    if (isEmpty(pId)) {
+      boxObj.hasMissingPtsId = true;
+    } else {
+      boxObj.ptsIds.add(String(pId).trim());
     }
-    const tStat = typeStats.get(formattedType.code)!;
-    tStat.total++;
-    if (isMono) tStat.reliable++;
 
-    // Zone stats
-    if (!zoneStats.has(zone)) {
-      zoneStats.set(zone, { total: 0, reliable: 0 });
+    if (!isEmpty(tVal)) {
+      const parsed = parsePtsType(tVal);
+      if (parsed) {
+        boxObj.ptsTypes.add(parsed.code);
+      }
     }
-    const zStat = zoneStats.get(zone)!;
-    zStat.total++;
-    if (isMono) zStat.reliable++;
 
-    // Prefix stats
-    if (!prefixStats.has(prefix)) {
-      prefixStats.set(prefix, { total: 0, reliable: 0 });
+    if (!isEmpty(palId)) boxObj.palettes.add(String(palId).trim());
+    if (!isEmpty(loc)) boxObj.locations.add(String(loc).trim());
+
+    const dtInfo = formatDate(dVal);
+    if (dtInfo.timestamp > 0 && dtInfo.timestamp < boxObj.earliestTimestamp) {
+      boxObj.earliestTimestamp = dtInfo.timestamp;
+      boxObj.earliestDateStr = dtInfo.displayDate;
     }
-    const pStat = prefixStats.get(prefix)!;
-    pStat.total++;
-    if (isMono) pStat.reliable++;
   });
 
-  // Sort palettes by creation date (timestamp) from most recent to oldest (du plus récent au plus ancien)
-  allAnalyzedPalettes.sort((a, b) => b.timestamp - a.timestamp);
-  multiPtsPalettes.sort((a, b) => b.timestamp - a.timestamp);
+  const boxRowsMap = new Map<string, RawRow[]>();
+  cleanedRows.forEach(row => {
+    const boxVal = row[colBox];
+    if (isEmpty(boxVal)) return;
+    const boxId = String(boxVal).trim();
+    if (!boxRowsMap.has(boxId)) boxRowsMap.set(boxId, []);
+    boxRowsMap.get(boxId)!.push(row);
+  });
 
-  const globalReliabilityPercentage = analyzedPalettesCount > 0 ? Number(((monoPtsCount / analyzedPalettesCount) * 100).toFixed(1)) : 0;
+  const multiPtsBoxes: BoxRecord[] = [];
+  const cartonMultiDetailRecords: CartonMultiDetailRecord[] = [];
 
-  // Format KPI by Type (Sorted by code from smallest to largest: 1, 3, 4, 5...)
-  const kpiByType = Array.from(typeStats.entries())
-    .sort(([codeA], [codeB]) => codeA - codeB)
-    .map(([code, stat]) => ({
+  boxesMap.forEach((boxObj, boxId) => {
+    if (!boxObj.hasMissingPtsId && boxObj.ptsIds.size > 1) {
+      const ptsTypesArr = Array.from(boxObj.ptsTypes);
+      const ptsTypesLabels = ptsTypesArr.map(c => {
+        if (c === 1) return 'SUPPLIER (1)';
+        if (c === 3) return 'REINJECTION (3)';
+        if (c === 4) return 'OFFLINE (4)';
+        if (c === 5) return 'ONLINE (5)';
+        return String(c);
+      }).join(', ');
+
+      const boxRows = boxRowsMap.get(boxId) || [];
+      const totalLines = boxRows.length;
+      const ptsIdCountMap = new Map<string, { count: number; groups: Set<string>; palettes: Set<string>; locations: Set<string> }>();
+
+      boxRows.forEach(row => {
+        const pId = row[colPtsId];
+        if (isEmpty(pId)) return;
+        const ptsIdStr = String(pId).trim();
+        const gId = row[colGroupId];
+        const palId = row[colPalette];
+        const loc = row[colLocation];
+
+        if (!ptsIdCountMap.has(ptsIdStr)) {
+          ptsIdCountMap.set(ptsIdStr, {
+            count: 0,
+            groups: new Set(),
+            palettes: new Set(),
+            locations: new Set(),
+          });
+        }
+        const entry = ptsIdCountMap.get(ptsIdStr)!;
+        entry.count++;
+        if (!isEmpty(gId)) entry.groups.add(String(gId).trim());
+        if (!isEmpty(palId)) entry.palettes.add(String(palId).trim());
+        if (!isEmpty(loc)) entry.locations.add(String(loc).trim());
+      });
+
+      const sortedPtsIds = Array.from(ptsIdCountMap.entries()).map(([ptsId, data]) => {
+        const pct = totalLines > 0 ? Math.round((data.count / totalLines) * 100) : 0;
+        return {
+          ptsId,
+          count: data.count,
+          pct,
+          groups: Array.from(data.groups).join(', ') || '-',
+          palettes: Array.from(data.palettes).join(', ') || Array.from(boxObj.palettes).join(', '),
+          locations: Array.from(data.locations).join(', ') || Array.from(boxObj.locations).join(', ')
+        };
+      }).sort((a, b) => b.count - a.count);
+
+      const ptsIdsList = sortedPtsIds.map(item => `${item.ptsId} (${item.pct}%)`).join(', ');
+      const ptsIdsTooltip = `${sortedPtsIds.map(item => `${item.ptsId} : ${item.count} pièce${item.count > 1 ? 's' : ''}`).join(' | ')} (Total : ${totalLines} pièce${totalLines > 1 ? 's' : ''})`;
+
+      multiPtsBoxes.push({
+        boxId,
+        palettes: Array.from(boxObj.palettes).join(', ') || '-',
+        locations: Array.from(boxObj.locations).join(', ') || '-',
+        ptsTypesList: ptsTypesLabels || '-',
+        ptsTypeCodes: ptsTypesArr,
+        ptsIdCount: boxObj.ptsIds.size,
+        ptsIdsList: ptsIdsList || Array.from(boxObj.ptsIds).join(', '),
+        ptsIdsTooltip: ptsIdsTooltip || undefined,
+        creationDate: boxObj.earliestDateStr,
+        timestamp: boxObj.earliestTimestamp === Infinity ? 0 : boxObj.earliestTimestamp,
+      });
+
+      sortedPtsIds.forEach(item => {
+        cartonMultiDetailRecords.push({
+          box: boxId,
+          pallet: item.palettes,
+          location: item.locations,
+          ptsTypes: ptsTypesLabels || '-',
+          ptsId: item.ptsId,
+          ptsGroup: item.groups,
+          nbPieces: item.count,
+          pourcentage: item.pct,
+          creationDate: boxObj.earliestDateStr,
+        });
+      });
+    }
+  });
+
+  const allBoxes = Array.from(boxesMap.values());
+  const totalBoxes = allBoxes.length;
+  const excludedBoxes = allBoxes.filter(b => b.hasMissingPtsId).length;
+  const validBoxes = allBoxes.filter(b => !b.hasMissingPtsId);
+  const monoBoxes = validBoxes.filter(b => b.ptsIds.size === 1);
+
+  const cartonWithoutPtsCount = excludedBoxes;
+  const cartonWithoutPtsPercentage = totalBoxes > 0 ? Number(((excludedBoxes / totalBoxes) * 100).toFixed(1)) : 0;
+  const validCartonsCount = validBoxes.length;
+  const cartonMonoCount = monoBoxes.length;
+  const cartonMonoPercentage = validCartonsCount > 0 ? Number(((cartonMonoCount / validCartonsCount) * 100).toFixed(1)) : 0;
+
+  const cartonRecordsMap = new Map<string, { pallet: string; box: string; location: string; ptsGroups: string; ptsTypes: string; creationDate: string }>();
+  cleanedRows.forEach(row => {
+    const palId = String(row[colPalette] || '').trim();
+    const boxVal = row[colBox];
+    if (isEmpty(palId) || isEmpty(boxVal)) return;
+    const boxId = String(boxVal).trim();
+    const key = `${palId}|||${boxId}`;
+
+    const gId = row[colGroupId];
+    const loc = row[colLocation];
+    const tVal = row[colPtsType];
+    const dVal = row[colCreationDate];
+
+    const parsedType = parsePtsType(tVal);
+    const ptsTypeLabel = parsedType ? parsedType.label : (!isEmpty(tVal) ? String(tVal).trim() : 'SUPPLIER (1)');
+    const dtInfo = formatDate(dVal);
+
+    if (!cartonRecordsMap.has(key)) {
+      cartonRecordsMap.set(key, {
+        pallet: palId,
+        box: boxId,
+        location: !isEmpty(loc) ? String(loc).trim() : '-',
+        ptsGroups: !isEmpty(gId) ? String(gId).trim() : '-',
+        ptsTypes: ptsTypeLabel,
+        creationDate: dtInfo.displayDate,
+      });
+    }
+  });
+
+  const cartonRecords: CartonRecord[] = [];
+  cartonRecordsMap.forEach((rec, key) => {
+    const [, boxId] = key.split('|||');
+    const boxObj = boxesMap.get(boxId);
+    let statutCarton: 'MONO' | 'MULTI' | 'SANS PTS' = 'MONO';
+    if (boxObj) {
+      if (boxObj.hasMissingPtsId) {
+        statutCarton = 'SANS PTS';
+      } else if (boxObj.ptsIds.size > 1) {
+        statutCarton = 'MULTI';
+      } else {
+        statutCarton = 'MONO';
+      }
+    }
+    cartonRecords.push({
+      ...rec,
+      statutCarton
+    });
+  });
+
+  const cartonTypes: TypeMetric[] = [1, 3, 4, 5].map(code => {
+    const name = code === 1 ? 'SUPPLIER (1)' : code === 3 ? 'REINJECTION (3)' : code === 4 ? 'OFFLINE (4)' : 'ONLINE (5)';
+    const validForType = validBoxes.filter(b => b.ptsTypes.has(code));
+    const monoForType = validForType.filter(b => b.ptsIds.size === 1);
+    const totalType = validForType.length;
+    const monoType = monoForType.length;
+
+    return {
       code,
-      type: stat.label,
-      total: stat.total,
-      reliable: stat.reliable,
-      percentage: stat.total > 0 ? Number(((stat.reliable / stat.total) * 100).toFixed(1)) : 0,
-    }));
-
-  // Format KPI by Zone
-  const kpiByZone = Array.from(zoneStats.entries()).map(([zone, stat]) => ({
-    zone,
-    total: stat.total,
-    reliable: stat.reliable,
-    percentage: stat.total > 0 ? Number(((stat.reliable / stat.total) * 100).toFixed(1)) : 0,
-  }));
-
-  // Format KPI by Prefix
-  const kpiByPrefix = Array.from(prefixStats.entries()).map(([prefix, stat]) => ({
-    prefix: prefix === '20' ? 'Préfixe 20' : (prefix === '33' ? 'Préfixe 33' : 'Autres Préfixes'),
-    total: stat.total,
-    reliable: stat.reliable,
-    percentage: stat.total > 0 ? Number(((stat.reliable / stat.total) * 100).toFixed(1)) : 0,
-  }));
-
-  const allGroupsList = Array.from(groupsSet).sort();
+      name,
+      total: totalType,
+      monoCount: monoType,
+      percentage: totalType > 0 ? Number(((monoType / totalType) * 100).toFixed(1)) : 0,
+    };
+  });
 
   return {
-    totalInitialPalettes,
-    excludedCount,
-    excludedPercentage,
-    totalWithoutPtsCount,
-    partialWithoutPtsCount,
-    analyzedPalettesCount,
-    monoPtsCount,
-    multiPtsCount,
-    globalReliabilityPercentage,
-    kpiByType,
-    kpiByZone,
-    kpiByPrefix,
-    allGroupsList,
-    allAnalyzedPalettes,
-    multiPtsPalettes,
-    excludedPalettes,
+    totalPalettes,
+    paletteWithoutPtsCount,
+    paletteWithoutPtsPercentage,
+    validPalettesCount,
+    paletteMonoCount,
+    paletteMonoPercentage,
+    paletteTypes,
+
+    totalBoxes,
+    cartonWithoutPtsCount,
+    cartonWithoutPtsPercentage,
+    validCartonsCount,
+    cartonMonoCount,
+    cartonMonoPercentage,
+    cartonTypes,
+
+    allPalettes,
+    multiPtsPalettes: allPalettes.filter(p => p.status === 'MULTI'),
+    multiPtsBoxes,
+    cartonRecords,
+    cartonMultiDetailRecords,
   };
 }
 
-// Generate sample Excel template / data for testing
-export function generateSampleExcelWorkbook(): Uint8Array {
-  const sampleRows = [
-    { palette: '20123456', location: 'A1-02-04', wms_pts_group_id: 'GRP_A', wms_pts_id: 'PTS_101', wms_pts_type: '1', creation_date: '2026-10-25' },
-    { palette: '20123456', location: 'A1-02-04', wms_pts_group_id: 'GRP_A', wms_pts_id: 'PTS_102', wms_pts_type: '1', creation_date: '2026-10-25' },
-    { palette: '33987654', location: 'A2-05-12', wms_pts_group_id: 'GRP_B', wms_pts_id: 'PTS_201', wms_pts_type: '3', creation_date: '2026-10-27' },
-    { palette: '44556677', location: 'D1-01-01', wms_pts_group_id: 'GRP_C', wms_pts_id: 'PTS_301', wms_pts_type: '4', creation_date: '2026-10-26' },
-    { palette: '44556677', location: 'D1-01-01', wms_pts_group_id: 'GRP_D', wms_pts_id: 'PTS_302', wms_pts_type: '4', creation_date: '2026-10-26' }, // Multi PTS
-    { palette: '20554433', location: 'BK-03-09', wms_pts_group_id: 'GRP_E', wms_pts_id: 'PTS_401', wms_pts_type: '5', creation_date: '2026-10-28' },
-    { palette: '33112233', location: '',            wms_pts_group_id: 'GRP_F', wms_pts_id: 'PTS_501', wms_pts_type: '1', creation_date: '2026-10-20' }, // Ignored
-    { palette: '20998877', location: 'COMP-02-03', wms_pts_group_id: '',      wms_pts_id: '',        wms_pts_type: '3', creation_date: '2026-10-22' }, // Excluded Total
-    { palette: '20776655', location: 'A1-04-05', wms_pts_group_id: 'GRP_G', wms_pts_id: 'PTS_601', wms_pts_type: '5', creation_date: '2026-10-24' },
-    { palette: '33445566', location: 'Z9-01-01', wms_pts_group_id: 'GRP_H', wms_pts_id: 'PTS_701', wms_pts_type: '4', creation_date: '2026-10-21' },
-  ];
-
+export function generateConsolidatedWorkbook(analysis: AnalysisResult): Uint8Array {
   const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.json_to_sheet(sampleRows);
-  XLSX.utils.book_append_sheet(wb, ws, 'Stock_WMS');
+
+  const wsPalettes = XLSX.utils.json_to_sheet(analysis.allPalettes.map(p => ({
+    'Palette': p.paletteId,
+    'Emplacement': p.locations,
+    'Orientation (PTS Type)': p.ptsTypesList,
+    'Statut': p.status,
+    'Groupes PTS': p.groups,
+    'Date de Création': p.creationDate,
+  })));
+  XLSX.utils.book_append_sheet(wb, wsPalettes, 'Palettes_Detail');
+
+  const wsMultiBoxes = XLSX.utils.json_to_sheet((analysis.multiPtsBoxes || []).map(b => ({
+    'Carton': b.boxId,
+    'Palette associée': b.palettes,
+    'Emplacement': b.locations,
+    'Orientation (PTS Type)': b.ptsTypesList,
+    'Nb PTS ID': b.ptsIdCount,
+    'PTS IDs présents': b.ptsIdsList,
+    'Date de Création': b.creationDate,
+  })));
+  XLSX.utils.book_append_sheet(wb, wsMultiBoxes, 'Cartons_MULTI_PTS');
+
+  if (analysis.cartonMultiDetailRecords && analysis.cartonMultiDetailRecords.length > 0) {
+    const wsMultiDetail = XLSX.utils.json_to_sheet(analysis.cartonMultiDetailRecords.map(r => ({
+      'Carton': r.box,
+      'Palette associée': r.pallet,
+      'Emplacement': r.location,
+      'Orientation (PTS Type)': r.ptsTypes,
+      'PTS ID': r.ptsId,
+      'Groupe PTS': r.ptsGroup,
+      'Nb pièces (lignes)': r.nbPieces,
+      '% dans le carton': r.pourcentage,
+      'Date de Création': r.creationDate,
+    })));
+    XLSX.utils.book_append_sheet(wb, wsMultiDetail, 'Cartons_MULTI_Detail');
+  }
+
+  const kpiSummary = [
+    { 'Métrique': 'Total Palettes', 'Valeur': analysis.totalPalettes },
+    { 'Métrique': '% Palettes sans PTS', 'Valeur': `${analysis.paletteWithoutPtsPercentage}%` },
+    { 'Métrique': '% PTS GROUP MONO', 'Valeur': `${analysis.paletteMonoPercentage}%` },
+    { 'Métrique': 'Total Cartons', 'Valeur': analysis.totalBoxes },
+    { 'Métrique': '% Cartons sans PTS', 'Valeur': `${analysis.cartonWithoutPtsPercentage}%` },
+    { 'Métrique': '% PTS ID MONO', 'Valeur': `${analysis.cartonMonoPercentage}%` },
+  ];
+  const wsKpi = XLSX.utils.json_to_sheet(kpiSummary);
+  XLSX.utils.book_append_sheet(wb, wsKpi, 'Synthese_KPI');
+
   const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
   return new Uint8Array(buf);
 }
 
-// Generate Dashboard_Consolide.xlsx workbook buffer for download
-export function generateConsolidatedWorkbook(analysis: AnalysisResult): Uint8Array {
-  const wb = XLSX.utils.book_new();
-
-  const detailData = analysis.allAnalyzedPalettes.map(p => ({
-    'Palette ID': p.paletteId,
-    'Zone': p.zone,
-    'Location': p.location,
-    'PTS Type (Orientation du stock)': p.ptsType,
-    'Statut PTS': p.isMono ? 'Mono PTS (Fiable)' : 'Multi PTS',
-    'Nb Groupes PTS (Écoulement)': p.groupCount,
-    'Groupes PTS': p.groups.join(', '),
-    'Date de Création': p.creationDate,
-    'Préfixe': p.prefix,
-  }));
-  const wsDetail = XLSX.utils.json_to_sheet(detailData);
-  XLSX.utils.book_append_sheet(wb, wsDetail, 'Detail_Palettes');
-
-  const multiData = analysis.multiPtsPalettes.map(p => ({
-    'Palette ID': p.paletteId,
-    'Zone': p.zone,
-    'Location': p.location,
-    'PTS Type (Orientation du stock)': p.ptsType,
-    'Nb Groupes PTS (Écoulement)': p.groupCount,
-    'Groupes PTS': p.groups.join(', '),
-    'Ancienneté (Jours)': p.ageInDays,
-    'Catégorie Ancienneté': p.seniorityCategory,
-    'Date de Création': p.creationDate,
-  }));
-  const wsMulti = XLSX.utils.json_to_sheet(multiData);
-  XLSX.utils.book_append_sheet(wb, wsMulti, 'Multi_PTS_Isoles');
-
-  const kpiSummaryData = [
-    { 'Métrique': 'Total Palettes Initiales', 'Valeur': analysis.totalInitialPalettes },
-    { 'Métrique': 'Palettes Exclues (Sans PTS)', 'Valeur': analysis.excludedCount },
-    { 'Métrique': 'Totalement sans PTS', 'Valeur': analysis.totalWithoutPtsCount },
-    { 'Métrique': 'Partiellement sans PTS', 'Valeur': analysis.partialWithoutPtsCount },
-    { 'Métrique': '% Exclus', 'Valeur': `${analysis.excludedPercentage}%` },
-    { 'Métrique': 'Palettes Analysées', 'Valeur': analysis.analyzedPalettesCount },
-    { 'Métrique': 'Palettes Mono PTS (Fiables)', 'Valeur': analysis.monoPtsCount },
-    { 'Métrique': 'Palettes Multi PTS', 'Valeur': analysis.multiPtsCount },
-    { 'Métrique': '% Fiabilité Globale', 'Valeur': `${analysis.globalReliabilityPercentage}%` },
+export function validateHeaders(headers: any[]): { isValid: boolean; missingColumns: string[]; detectedColumns: string[] } {
+  const normHeaders = (headers || []).map(h => h ? String(h).trim().toLowerCase().replace(/^\uFEFF/, '').replace(/[^a-z0-9]/g, '') : '');
+  
+  const requiredGroups = [
+    ['pallet', 'palette', 'paletteid', 'lpn', 'container'],
+    ['box', 'boxid', 'carton', 'cartonid'],
+    ['location', 'emplacement', 'loc'],
+    ['wmsptsid', 'ptsid', 'wmspts'],
+    ['wmsptstype', 'ptstype', 'type'],
+    ['wmsptsgroupid', 'ptsgroupid', 'groupid']
   ];
-  const wsKpi = XLSX.utils.json_to_sheet(kpiSummaryData);
-  XLSX.utils.book_append_sheet(wb, wsKpi, 'KPI_Resume');
 
-  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
-  return new Uint8Array(buf);
+  const missingColumns: string[] = [];
+  const requiredLabels = ['pallet / palette', 'box / carton', 'location', 'wms_pts_id', 'wms_pts_type', 'wms_pts_group_id'];
+
+  requiredGroups.forEach((group, idx) => {
+    const found = group.some(req => normHeaders.some(h => h.includes(req) || req.includes(h)));
+    if (!found) {
+      missingColumns.push(requiredLabels[idx]);
+    }
+  });
+
+  return {
+    isValid: missingColumns.length === 0,
+    missingColumns,
+    detectedColumns: (headers || []).map(h => String(h).trim()).filter(Boolean)
+  };
+}
+
+export async function processPtsDataAsync(
+  rawData: RawRow[], 
+  headersRow: any[],
+  onProgress: (percent: number, stepText: string) => void
+): Promise<AnalysisResult> {
+  if (!rawData || rawData.length === 0) {
+    throw new Error("Le fichier source est vide ou invalide.");
+  }
+
+  const validation = validateHeaders(headersRow);
+  if (!validation.isValid) {
+    const errObj: any = new Error("Colonnes obligatoires manquantes dans le fichier source.");
+    errObj.missingColumns = validation.missingColumns;
+    errObj.detectedColumns = validation.detectedColumns;
+    throw errObj;
+  }
+
+  onProgress(10, "Lecture du fichier...");
+  await new Promise(r => setTimeout(r, 10));
+
+  const headers = headersRow.map(h => String(h || '').trim());
+  const colLocation = findColumn(headers, ['location', 'emplacement', 'loc']) || headers[1] || 'location';
+  const totalRows = rawData.length;
+  const cleanedRows: RawRow[] = [];
+  const chunkSize = 25000;
+
+  for (let i = 0; i < totalRows; i += chunkSize) {
+    const chunk = rawData.slice(i, i + chunkSize);
+    const validChunk = chunk.filter(row => !isEmpty(row[colLocation]));
+    cleanedRows.push(...validChunk);
+
+    const percent = Math.min(85, Math.round(20 + ((i + chunk.length) / totalRows) * 65));
+    onProgress(percent, `Analyse des lignes (${i + chunk.length} / ${totalRows} lignes traitées)...`);
+    await new Promise(r => setTimeout(r, 0));
+  }
+
+  onProgress(88, "Calcul des KPIs Palettes & Cartons...");
+  await new Promise(r => setTimeout(r, 10));
+
+  const result = processPtsData(cleanedRows);
+
+  onProgress(95, "Sauvegarde dans l'historique...");
+  await new Promise(r => setTimeout(r, 10));
+
+  onProgress(100, "Terminé !");
+  await new Promise(r => setTimeout(r, 10));
+
+  return result;
 }
