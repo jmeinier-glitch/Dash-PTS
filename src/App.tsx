@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { processPtsData, processPtsDataAsync, generateConsolidatedWorkbook, AnalysisResult, TypeMetric, PaletteRecord, BoxRecord, CartonRecord, CartonMultiDetailRecord } from './utils/ptsAnalyzer';
+import { saveSnapshotToIndexedDB, loadAllSnapshotsFromIndexedDB, deleteSnapshotFromIndexedDB } from './utils/indexedDB';
 
 export interface KpiSnapshot {
   id: string;
@@ -299,6 +300,38 @@ function PtsGroupHorizontalBarChart({ data, mode }: { data: PtsGroupSummary[]; m
   );
 }
 
+function FormattedAssistantMessage({ content }: { content: string }) {
+  const lines = content.split('\n');
+  return (
+    <div className="space-y-1 font-normal text-xs leading-relaxed text-slate-800">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('### ')) {
+          return (
+            <h4 key={idx} className="font-black text-sm text-[#EC008C] font-vp-condensed pt-2 pb-1 border-b border-pink-100">
+              {trimmed.replace('### ', '')}
+            </h4>
+          );
+        }
+        const parts = line.split(/(\*\*.*?\*\*)/g);
+        return (
+          <div key={idx} className={trimmed.startsWith('-') || trimmed.startsWith('•') ? 'pl-3 flex items-start gap-1.5' : ''}>
+            {(trimmed.startsWith('-') || trimmed.startsWith('•')) && <span className="text-[#EC008C] font-bold">•</span>}
+            <span>
+              {parts.map((part, pIdx) => {
+                if (part.startsWith('**') && part.endsWith('**')) {
+                  return <strong key={pIdx} className="font-bold text-slate-900">{part.slice(2, -2)}</strong>;
+                }
+                return part.replace(/^[-•]\s*/, '');
+              })}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function App() {
   const [analysisData, setAnalysisData] = useState<AnalysisResult | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'detail' | 'pts_group' | 'evolution' | 'history'>('overview');
@@ -334,6 +367,197 @@ export default function App() {
   const [duplicatePromptData, setDuplicatePromptData] = useState<{ newSnapshot: KpiSnapshot; existingIndex: number } | null>(null);
   const [copiedPaletteId, setCopiedPaletteId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // AI Assistant State & Logic (100% Local)
+  const [isAiDrawerOpen, setIsAiDrawerOpen] = useState(false);
+  const [aiMessages, setAiMessages] = useState<{ role: 'user' | 'model'; content: string }[]>([]);
+  const [aiInput, setAiInput] = useState('');
+  const [isAiLoading, setIsAiLoading] = useState(false);
+
+  const generateLocalResponse = (q: string): string => {
+    if (!analysisData) {
+      return "Aucun fichier n'est actuellement chargé. Veuillez importer un fichier WMS (Excel, CSV ou Google Sheets) pour que je puisse analyser vos données en temps réel.";
+    }
+
+    const query = q.toLowerCase();
+
+    // Check if query combines stock orientation with critical / MULTI / group queries
+    let orientationFilterName: string | null = null;
+    let orientationKeyword = '';
+    if (query.includes('supplier') || query.includes(' type 1') || query.includes(' (1)')) {
+      orientationFilterName = 'SUPPLIER (1)';
+      orientationKeyword = 'supplier';
+    } else if (query.includes('reinjection') || query.includes(' type 3') || query.includes(' (3)')) {
+      orientationFilterName = 'REINJECTION (3)';
+      orientationKeyword = 'reinjection';
+    } else if (query.includes('offline') || query.includes(' type 4') || query.includes(' (4)')) {
+      orientationFilterName = 'OFFLINE (4)';
+      orientationKeyword = 'offline';
+    } else if (query.includes('online') || query.includes(' type 5') || query.includes(' (5)')) {
+      orientationFilterName = 'ONLINE (5)';
+      orientationKeyword = 'online';
+    }
+
+    if (orientationFilterName && (query.includes('critique') || query.includes('flop') || query.includes('priorité') || query.includes('priorite') || query.includes('anomalie') || query.includes('groupe') || query.includes('multi'))) {
+      const filteredPalettes = analysisData.allPalettes.filter(p => !p.isExcluded && p.ptsTypesList.toLowerCase().includes(orientationKeyword));
+      const map = new Map<string, { validSet: Set<string>; monoSet: Set<string>; multiSet: Set<string>; orientSet: Set<string> }>();
+      filteredPalettes.forEach(p => {
+        const groups = p.groupsArray && p.groupsArray.length > 0 ? p.groupsArray : p.groups.split(',').map(s => s.trim().split(' ')[0]).filter(Boolean);
+        groups.forEach(gId => {
+          if (!map.has(gId)) {
+            map.set(gId, { validSet: new Set(), monoSet: new Set(), multiSet: new Set(), orientSet: new Set() });
+          }
+          const entry = map.get(gId)!;
+          entry.validSet.add(p.paletteId);
+          if (p.isMono) entry.monoSet.add(p.paletteId);
+          else entry.multiSet.add(p.paletteId);
+          if (p.ptsTypesList) entry.orientSet.add(p.ptsTypesList);
+        });
+      });
+
+      const summaries: PtsGroupSummary[] = [];
+      map.forEach((data, groupId) => {
+        const validCount = data.validSet.size;
+        const monoCount = data.monoSet.size;
+        const multiCount = data.multiSet.size;
+        const reliability = validCount > 0 ? Number(((monoCount / validCount) * 100).toFixed(1)) : 0;
+        summaries.push({
+          groupId,
+          orientations: Array.from(data.orientSet).sort().join(', ') || '-',
+          validPalettes: validCount,
+          monoPalettes: monoCount,
+          multiPalettes: multiCount,
+          reliability,
+        });
+      });
+
+      const topMulti = [...summaries].sort((a, b) => b.multiPalettes - a.multiPalettes).slice(0, 5);
+
+      return `### 🚨 Top 5 des Groupes PTS — Orientation : ${orientationFilterName}
+      
+Voici les 5 groupes d'écoulement de stock (PTS Group) comptant le plus de palettes MULTI (anomalies) sur l'orientation **${orientationFilterName}** (${fileName}) :
+
+${topMulti.length > 0 ? topMulti.map((g, i) => `${i + 1}. **Groupe ${g.groupId}**
+   - Palettes MULTI : **${g.multiPalettes}**
+   - Palettes Valides : ${g.validPalettes}
+   - Fiabilité : **${g.reliability}%**`).join('\n\n') : 'Aucune palette trouvée pour cette orientation.'}`;
+    }
+
+    // 1. Summary / Team update / Report / Synthesis
+    if (query.includes('résumé') || query.includes('equipe') || query.includes('point') || query.includes('bilan') || query.includes('synthèse') || query.includes('synthese') || query.includes('exécutif')) {
+      const prevSnap = chronologicalSnapshots.length >= 2 ? chronologicalSnapshots[chronologicalSnapshots.length - 2] : null;
+      const paletteDelta = prevSnap ? (analysisData.paletteMonoPercentage - prevSnap.paletteMonoPercentage).toFixed(1) : null;
+      const cartonDelta = prevSnap ? (analysisData.cartonMonoPercentage - prevSnap.cartonMonoPercentage).toFixed(1) : null;
+
+      const topFlops = [...rawPtsGroupSummaries].sort((a, b) => a.reliability - b.reliability).slice(0, 3);
+
+      return `### 📋 Résumé Exécutif - Point d'équipe (${fileName || 'Fichier actif'})
+
+**Indicateurs Clés de Fiabilité :**
+- **Palettes (PTS Group Mono) :** **${analysisData.paletteMonoPercentage}%** (${analysisData.paletteMonoCount.toLocaleString('fr-FR')} valides / ${analysisData.validPalettesCount.toLocaleString('fr-FR')})${paletteDelta !== null ? ` (vs préc. : ${Number(paletteDelta) >= 0 ? '+' : ''}${paletteDelta} pts)` : ''}
+- **Cartons (PTS ID Mono) :** **${analysisData.cartonMonoPercentage}%** (${analysisData.cartonMonoCount.toLocaleString('fr-FR')} valides / ${analysisData.validCartonsCount.toLocaleString('fr-FR')})${cartonDelta !== null ? ` (vs préc. : ${Number(cartonDelta) >= 0 ? '+' : ''}${cartonDelta} pts)` : ''}
+
+**Taux d'Exclusion WMS :**
+- **Palettes sans PTS :** ${analysisData.paletteWithoutPtsPercentage}% (${analysisData.paletteWithoutPtsCount} palettes exclues)
+- **Cartons sans PTS :** ${analysisData.cartonWithoutPtsPercentage}% (${analysisData.cartonWithoutPtsCount} cartons exclus)
+
+**Top 3 Priorités d'Action (Groupes PTS les plus critiques) :**
+${topFlops.map((f, i) => `${i + 1}. **Groupe ${f.groupId}** — Fiabilité : **${f.reliability}%** (${f.multiPalettes} palettes MULTI / ${f.validPalettes} valides)`).join('\n')}
+
+*Rappel métier : PTS_Type = orientation du stock (1=SUPPLIER, 3=REINJECTION, 4=OFFLINE, 5=ONLINE) et PTS_Group = écoulement du stock.*`;
+    }
+
+    // 2. PTS Group / Critical / Flop / Priority / Anomaly
+    if (query.includes('critique') || query.includes('flop') || query.includes('priorité') || query.includes('priorite') || query.includes('anomalie') || query.includes('groupe') || query.includes('multi')) {
+      const topMulti = [...rawPtsGroupSummaries].sort((a, b) => b.multiPalettes - a.multiPalettes).slice(0, 5);
+      return `### 🚨 Top 5 des Groupes PTS - Anomalies MULTI en Priorité
+
+Voici les 5 groupes d'écoulement de stock (PTS Group) comptant le plus de palettes MULTI (anomalies) sur le fichier **${fileName}** :
+
+${topMulti.map((g, i) => `${i + 1}. **Groupe ${g.groupId}**
+   - Palettes MULTI : **${g.multiPalettes}**
+   - Palettes Valides : ${g.validPalettes}
+   - Fiabilité : **${g.reliability}%**
+   - Orientation(s) : ${g.orientations}`).join('\n\n')}
+
+*Conseil WMS : Traitez ces groupes en priorité avec vos équipes en entrepôt pour basculer rapidement vers un écoulement mono-groupe.*`;
+    }
+
+    // 3. Evolution / History / Trend / Comparison
+    if (query.includes('évolution') || query.includes('evolution') || query.includes('historique') || query.includes('tendance') || query.includes('comparaison') || query.includes('precedent') || query.includes('précédent')) {
+      if (chronologicalSnapshots.length === 0) {
+        return `Aucun historique d'analyse n'est enregistré pour le moment. Vous pouvez enregistrer le snapshot actuel pour comparer les futurs imports.`;
+      }
+      return `### 📈 Évolution Historique des Analyses (${chronologicalSnapshots.length} snapshot${chronologicalSnapshots.length > 1 ? 's' : ''})
+
+${chronologicalSnapshots.map((s, i) => `**${i + 1}. ${s.fileName}** (${s.date})
+- % PTS GROUP MONO (Palettes) : **${s.paletteMonoPercentage}%** (${s.validPalettesCount} valides)
+- % PTS ID MONO (Cartons) : **${s.cartonMonoPercentage}%** (${s.validCartonsCount} valides)
+- % Palettes sans PTS : ${s.paletteWithoutPtsPercentage}%`).join('\n\n')}`;
+    }
+
+    // 4. Orientation / PTS Type / Supplier / Reinjection / Offline / Online
+    if (query.includes('orientation') || query.includes('type') || query.includes('supplier') || query.includes('reinjection') || query.includes('offline') || query.includes('online') || query.includes('1') || query.includes('3') || query.includes('4') || query.includes('5')) {
+      return `### 🧭 Fiabilité par Orientation de Stock (PTS Type)
+
+Répartition détaillée sur le fichier actif **${fileName}** :
+
+**Palettes (PTS Group) :**
+${analysisData.paletteTypes.map(t => `- **${t.name}** : **${t.percentage}%** de conformité (${t.monoCount} mono / ${t.total} valides)`).join('\n')}
+
+**Cartons (PTS ID) :**
+${analysisData.cartonTypes.map(t => `- **${t.name}** : **${t.percentage}%** de conformité (${t.monoCount} mono / ${t.total} valides)`).join('\n')}`;
+    }
+
+    // 5. Direct search (PTS Group code or Palette ID)
+    const upperQ = q.trim().toUpperCase();
+    const foundGroup = rawPtsGroupSummaries.find(g => g.groupId.toUpperCase() === upperQ || upperQ.includes(g.groupId.toUpperCase()));
+    if (foundGroup) {
+      return `### 🔍 Fiche Synthétique — Groupe PTS : ${foundGroup.groupId}
+
+- **Orientation(s) :** ${foundGroup.orientations}
+- **Palettes Valides :** ${foundGroup.validPalettes.toLocaleString('fr-FR')}
+- **Palettes MONO :** ${foundGroup.monoPalettes.toLocaleString('fr-FR')}
+- **Palettes MULTI :** ${foundGroup.multiPalettes.toLocaleString('fr-FR')}
+- **Taux de Fiabilité :** **${foundGroup.reliability}%**`;
+    }
+
+    const foundPalette = analysisData.allPalettes.find(p => p.paletteId.toUpperCase() === upperQ || upperQ.includes(p.paletteId.toUpperCase()));
+    if (foundPalette) {
+      return `### 📦 Fiche Palette : ${foundPalette.paletteId}
+
+- **Emplacement :** ${foundPalette.locations}
+- **Orientation (PTS Type) :** ${foundPalette.ptsTypesList}
+- **Statut :** **${foundPalette.status}**
+- **Groupes PTS :** ${foundPalette.groups}
+- **Date de Création :** ${foundPalette.creationDate}`;
+    }
+
+    // 6. Default unrecognized
+    return `Je n'ai pas compris précisément votre demande. En tant qu'assistant local Veepee, je peux analyser instantanément vos données sur les sujets suivants :
+
+- 📋 **Résumé exécutif** ("Fais-moi un résumé exécutif pour mon point d'équipe")
+- 🚨 **Groupes critiques / Flop MULTI** ("Quels sont les PTS Group les plus critiques ?")
+- 📈 **Évolution historique** ("Comment évolue la fiabilité ?")
+- 🧭 **Orientations de stock** ("Quelles orientations PTS Type posent problème ?")
+- 🔍 **Recherche directe** (Tapez un code de groupe PTS ou un numéro de palette exact).`;
+  };
+
+  const handleSendAiMessage = async (textToSend?: string) => {
+    const question = textToSend || aiInput.trim();
+    if (!question || isAiLoading) return;
+
+    const newMessages = [...aiMessages, { role: 'user' as const, content: question }];
+    setAiMessages(newMessages);
+    if (!textToSend) setAiInput('');
+    setIsAiLoading(true);
+
+    setTimeout(() => {
+      const reply = generateLocalResponse(question);
+      setAiMessages([...newMessages, { role: 'model', content: reply }]);
+      setIsAiLoading(false);
+    }, 300);
+  };
 
   const handleCopyPalette = (palId: string) => {
     navigator.clipboard.writeText(palId);
@@ -540,57 +764,28 @@ export default function App() {
     }
   };
 
-  // History snapshots state (Strictly using veepee_pts_dashboard_history_v1)
-  const [historySnapshots, setHistorySnapshots] = useState<KpiSnapshot[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed.map((s: any) => ({
-            id: s.id || `snap-${Math.random()}`,
-            date: s.date || '01/01/2026 00:00',
-            monthYear: s.monthYear || computeMonthYear(s.date || ''),
-            fileName: s.fileName || 'Analyse_Inconnue.xlsx',
-            paletteMonoPercentage: s.paletteMonoPercentage ?? 0,
-            cartonMonoPercentage: s.cartonMonoPercentage ?? 0,
-            paletteWithoutPtsPercentage: s.paletteWithoutPtsPercentage ?? 0,
-            cartonWithoutPtsPercentage: s.cartonWithoutPtsPercentage ?? 0,
-            validPalettesCount: s.validPalettesCount ?? 0,
-            validCartonsCount: s.validCartonsCount ?? 0,
-            paletteWithoutPtsCount: s.paletteWithoutPtsCount,
-            totalPalettes: s.totalPalettes,
-            cartonWithoutPtsCount: s.cartonWithoutPtsCount,
-            totalBoxes: s.totalBoxes,
-            paletteTypes: Array.isArray(s.paletteTypes) ? s.paletteTypes : [],
-            cartonTypes: Array.isArray(s.cartonTypes) ? s.cartonTypes : [],
-            allPalettes: Array.isArray(s.allPalettes) ? s.allPalettes : [],
-            multiPtsBoxes: Array.isArray(s.multiPtsBoxes) ? s.multiPtsBoxes : undefined,
-            cartonRecords: Array.isArray(s.cartonRecords) ? s.cartonRecords : undefined,
-            cartonMultiDetailRecords: Array.isArray(s.cartonMultiDetailRecords) ? s.cartonMultiDetailRecords : undefined,
-            timestamp: s.timestamp || Date.now()
-          }));
+  // History snapshots state (Strictly using IndexedDB)
+  const [historySnapshots, setHistorySnapshots] = useState<KpiSnapshot[]>([]);
+
+  useEffect(() => {
+    loadAllSnapshotsFromIndexedDB().then(snaps => {
+      if (snaps && snaps.length > 0) {
+        setHistorySnapshots(snaps);
+        if (!analysisData) {
+          const latest = snaps[snaps.length - 1];
+          handleSelectSnapshotFile(latest.id);
         }
       }
-    } catch (e) {
-      console.error('Failed to load history from localStorage', e);
-    }
-    return [];
-  });
+    }).catch(err => {
+      console.error("Failed to load snapshots from IndexedDB", err);
+    });
+  }, []);
 
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const historyInputRef = useRef<HTMLInputElement>(null);
   const welcomeHistoryInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(historySnapshots));
-    } catch (e) {
-      console.error('Failed to save history to localStorage', e);
-    }
-  }, [historySnapshots]);
 
   useEffect(() => {
     try {
@@ -746,7 +941,15 @@ export default function App() {
     finalizeSnapshotAdd(newSnapshot, result, name);
   };
 
-  const finalizeSnapshotAdd = (newSnapshot: KpiSnapshot, result: AnalysisResult, name: string, replaceIndex?: number) => {
+  const finalizeSnapshotAdd = async (newSnapshot: KpiSnapshot, result: AnalysisResult, name: string, replaceIndex?: number) => {
+    try {
+      await saveSnapshotToIndexedDB(newSnapshot);
+    } catch (err: any) {
+      alert("Erreur lors de l'enregistrement dans IndexedDB : " + (err.message || err));
+      setIsLoadingBarOpen(false);
+      return;
+    }
+
     setHistorySnapshots(prev => {
       if (replaceIndex !== undefined && replaceIndex >= 0 && replaceIndex < prev.length) {
         const copy = [...prev];
@@ -762,11 +965,12 @@ export default function App() {
     setIsLoadingBarOpen(false);
     setSelectedPaletteIds(new Set());
     setSelectedBoxIds(new Set());
-    setToastMessage("Fichier importé avec succès");
+    setToastMessage("Fichier importé et enregistré avec succès dans IndexedDB");
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const autoSaveSnapshotToHistory = (result: AnalysisResult, name: string) => {
+  const handleSaveCurrentSnapshot = async () => {
+    if (!analysisData) return;
     const now = new Date();
     const dateStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     
@@ -774,40 +978,48 @@ export default function App() {
       id: `snap-${Date.now()}`,
       date: dateStr,
       monthYear: computeMonthYear(dateStr),
-      fileName: name,
-      paletteMonoPercentage: result.paletteMonoPercentage,
-      cartonMonoPercentage: result.cartonMonoPercentage,
-      paletteWithoutPtsPercentage: result.paletteWithoutPtsPercentage,
-      cartonWithoutPtsPercentage: result.cartonWithoutPtsPercentage,
-      validPalettesCount: result.validPalettesCount,
-      validCartonsCount: result.validCartonsCount,
-      paletteWithoutPtsCount: result.paletteWithoutPtsCount,
-      totalPalettes: result.totalPalettes,
-      cartonWithoutPtsCount: result.cartonWithoutPtsCount,
-      totalBoxes: result.totalBoxes,
-      paletteTypes: result.paletteTypes,
-      cartonTypes: result.cartonTypes,
-      allPalettes: result.allPalettes,
-      multiPtsBoxes: result.multiPtsBoxes,
-      cartonRecords: result.cartonRecords,
-      cartonMultiDetailRecords: result.cartonMultiDetailRecords,
+      fileName: fileName || 'Stock_Analyse.xlsx',
+      paletteMonoPercentage: analysisData.paletteMonoPercentage,
+      cartonMonoPercentage: analysisData.cartonMonoPercentage,
+      paletteWithoutPtsPercentage: analysisData.paletteWithoutPtsPercentage,
+      cartonWithoutPtsPercentage: analysisData.cartonWithoutPtsPercentage,
+      validPalettesCount: analysisData.validPalettesCount,
+      validCartonsCount: analysisData.validCartonsCount,
+      paletteWithoutPtsCount: analysisData.paletteWithoutPtsCount,
+      totalPalettes: analysisData.totalPalettes,
+      cartonWithoutPtsCount: analysisData.cartonWithoutPtsCount,
+      totalBoxes: analysisData.totalBoxes,
+      paletteTypes: analysisData.paletteTypes,
+      cartonTypes: analysisData.cartonTypes,
+      allPalettes: analysisData.allPalettes,
+      multiPtsBoxes: analysisData.multiPtsBoxes,
+      cartonRecords: analysisData.cartonRecords,
+      cartonMultiDetailRecords: analysisData.cartonMultiDetailRecords,
       timestamp: now.getTime(),
     };
 
-    setHistorySnapshots(prev => [...prev, newSnapshot]);
+    try {
+      await saveSnapshotToIndexedDB(newSnapshot);
+      setHistorySnapshots(prev => [...prev.filter(s => s.id !== newSnapshot.id), newSnapshot]);
+      setSaveSuccessMsg("Snapshot enregistré avec succès dans IndexedDB !");
+      setToastMessage("Snapshot enregistré avec succès");
+      setTimeout(() => { setSaveSuccessMsg(null); setToastMessage(null); }, 4000);
+    } catch (err: any) {
+      alert("Erreur lors de l'enregistrement du snapshot dans IndexedDB : " + (err.message || err));
+    }
   };
 
-  const handleSaveCurrentSnapshot = () => {
-    if (!analysisData) return;
-    autoSaveSnapshotToHistory(analysisData, fileName || 'Stock_Analyse.xlsx');
-    setSaveSuccessMsg("Snapshot enregistré avec succès dans l'historique !");
-    setTimeout(() => setSaveSuccessMsg(null), 4000);
-  };
-
-  const handleConfirmDeleteSnapshot = () => {
+  const handleConfirmDeleteSnapshot = async () => {
     if (!snapshotToDelete) return;
-    setHistorySnapshots(prev => prev.filter(s => s.id !== snapshotToDelete.id));
-    setSnapshotToDelete(null);
+    try {
+      await deleteSnapshotFromIndexedDB(snapshotToDelete.id);
+      setHistorySnapshots(prev => prev.filter(s => s.id !== snapshotToDelete.id));
+      setSnapshotToDelete(null);
+      setToastMessage("Snapshot supprimé avec succès");
+      setTimeout(() => setToastMessage(null), 3000);
+    } catch (err: any) {
+      alert("Erreur lors de la suppression du snapshot : " + (err.message || err));
+    }
   };
 
   const handleExportHistory = () => {
@@ -1006,7 +1218,7 @@ export default function App() {
       const reliability = validCount > 0 ? Number(((monoCount / validCount) * 100).toFixed(1)) : 0;
       summaries.push({
         groupId,
-        orientations: Array.from(data.orientSet).join(', ') || '-',
+        orientations: Array.from(data.orientSet).sort().join(', ') || '-',
         validPalettes: validCount,
         monoPalettes: monoCount,
         multiPalettes: multiCount,
@@ -2825,6 +3037,138 @@ export default function App() {
         <div className="fixed bottom-6 right-6 z-50 bg-[#2D3136] text-white px-6 py-3.5 rounded-2xl shadow-xl flex items-center gap-3 border border-slate-700 animate-slideUp">
           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
           <span className="text-xs font-bold">{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Floating AI Assistant Button */}
+      <button
+        onClick={() => setIsAiDrawerOpen(true)}
+        className="fixed bottom-6 right-6 z-40 bg-[#EC008C] hover:bg-[#FF1973] text-white px-5 py-3.5 rounded-full shadow-2xl flex items-center gap-2.5 font-bold text-xs transition-all hover:scale-105"
+      >
+        <span className="text-base">✨</span>
+        <span>Assistant PTS</span>
+      </button>
+
+      {/* AI Assistant Sliding Drawer */}
+      {isAiDrawerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex justify-end animate-fadeIn">
+          <div className="w-full sm:w-[420px] bg-white h-full shadow-2xl flex flex-col border-l border-slate-200 animate-slideLeft">
+            
+            {/* Header */}
+            <div className="bg-gradient-to-r from-[#EC008C] to-[#D8007F] text-white px-6 py-4 flex items-center justify-between shrink-0 shadow-md">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center font-bold text-base">
+                  ✨
+                </div>
+                <div>
+                  <h3 className="text-sm font-black font-vp-condensed">Assistant IA — Analyse PTS</h3>
+                  <p className="text-[11px] text-white/90 truncate max-w-[220px]">{fileName || 'Aucun fichier actif'}</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setIsAiDrawerOpen(false)}
+                className="p-2 rounded-full hover:bg-white/20 text-white transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Chat Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-[#F8F9FA]">
+              {aiMessages.length === 0 ? (
+                <div className="space-y-6 py-4">
+                  <div className="bg-[#FFE1EB] text-[#2D3136] p-4 rounded-2xl text-xs space-y-2 border border-pink-200 shadow-xs">
+                    <div className="font-bold text-[#EC008C]">Bonjour ! Je suis votre assistant logistique PTS.</div>
+                    <p className="text-slate-700 leading-relaxed">
+                      Posez-moi vos questions sur le fichier actif, les anomalies MULTI, ou l'évolution de la fiabilité en entrepôt.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-bold text-[#6B7280] uppercase tracking-wider">Questions rapides :</div>
+                    <div className="space-y-2">
+                      {[
+                        "Fais-moi un résumé exécutif pour mon point d'équipe",
+                        "Quels sont les PTS Group les plus critiques à traiter en priorité ?",
+                        "Comment évolue la fiabilité par rapport au fichier précédent ?",
+                        "Quelles orientations (PTS Type) posent le plus de problèmes ?"
+                      ].map((chipText, i) => (
+                        <button
+                          key={i}
+                          onClick={() => handleSendAiMessage(chipText)}
+                          className="w-full text-left p-3 rounded-xl bg-white hover:bg-pink-50 border border-slate-200 text-xs text-[#2D3136] font-medium transition-all shadow-xs hover:border-[#EC008C] flex items-center justify-between group"
+                        >
+                          <span>{chipText}</span>
+                          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#EC008C] shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                    <div className="space-y-4">
+                      {aiMessages.map((m, idx) => (
+                        <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                          <div className={`max-w-[85%] p-4 rounded-2xl text-xs leading-relaxed shadow-xs ${
+                            m.role === 'user'
+                              ? 'bg-[#FFE1EB] text-[#2D3136] rounded-br-xs'
+                              : 'bg-white text-[#2D3136] border border-slate-200 rounded-bl-xs space-y-1'
+                          }`}>
+                            <div className="font-bold text-[10px] text-[#EC008C] mb-1">
+                              {m.role === 'user' ? 'Vous' : 'Assistant IA Veepee'}
+                            </div>
+                            <div className="whitespace-pre-wrap font-normal">
+                              {m.content}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+
+                      {isAiLoading && (
+                        <div className="flex justify-start">
+                          <div className="bg-white text-slate-500 border border-slate-200 p-4 rounded-2xl text-xs flex items-center gap-2.5 shadow-xs">
+                            <RefreshCw className="w-4 h-4 animate-spin text-[#EC008C]" />
+                            <span>Analyse des données en cours...</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer */}
+                <div className="p-4 bg-white border-t border-slate-200 space-y-3 shrink-0">
+                  {aiMessages.length > 0 && (
+                    <div className="flex justify-between items-center">
+                      <button 
+                        onClick={() => setAiMessages([])}
+                        className="text-[11px] text-[#6B7280] hover:text-[#EC008C] underline"
+                      >
+                        Effacer la conversation
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <input 
+                      type="text"
+                      placeholder="Posez votre question sur le stock..."
+                      value={aiInput}
+                      onChange={(e) => setAiInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleSendAiMessage(); }}
+                      className="flex-1 px-4 py-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#EC008C]"
+                    />
+                    <button 
+                      onClick={() => handleSendAiMessage()}
+                      disabled={!aiInput.trim() || isAiLoading}
+                      className="px-4 py-3 bg-[#EC008C] hover:bg-[#FF1973] text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 transition-all"
+                    >
+                      Envoyer
+                    </button>
+                  </div>
+                </div>
+
+          </div>
         </div>
       )}
 
