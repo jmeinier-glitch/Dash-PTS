@@ -233,6 +233,175 @@ function EvolutionLineChart({ data, targetValue, color = "pink" }: { data: Evolu
   );
 }
 
+function ComparativeEvolutionChart({ 
+  title, 
+  subtitle, 
+  series1Name, 
+  series1Data, 
+  series1Color = "#EC008C", 
+  series2Name, 
+  series2Data, 
+  series2Color = "#7C3AED", 
+  targetValue 
+}: { 
+  title: string; 
+  subtitle?: string; 
+  series1Name: string; 
+  series1Data: EvolutionPoint[]; 
+  series1Color?: string; 
+  series2Name: string; 
+  series2Data: EvolutionPoint[]; 
+  series2Color?: string; 
+  targetValue?: number; 
+}) {
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+
+  const allValues = [...series1Data.map(d => d.value), ...series2Data.map(d => d.value)];
+  if (allValues.length === 0) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+        <div>
+          <h4 className="text-sm font-black text-[#2D3136]">{title}</h4>
+          {subtitle && <p className="text-xs text-[#6B7280]">{subtitle}</p>}
+        </div>
+        <div className="w-full h-48 flex items-center justify-center text-xs text-slate-400 italic bg-slate-50 rounded-2xl border border-slate-200">
+          Aucun historique disponible pour le moment.
+        </div>
+      </div>
+    );
+  }
+
+  const minVal = Math.min(...allValues);
+  const maxVal = Math.max(...allValues);
+  const yMin = Math.max(0, Math.floor(minVal - 3));
+  const yMax = Math.min(100, Math.ceil(maxVal + 2));
+  const yRange = yMax - yMin || 1;
+
+  const width = 700;
+  const height = 200;
+  const paddingX = 25;
+  const paddingY = 30;
+  const chartWidth = width - 2 * paddingX;
+  const chartHeight = height - 2 * paddingY;
+
+  const count = Math.max(series1Data.length, series2Data.length);
+
+  const getPoints = (data: EvolutionPoint[]) => data.map((d, i) => {
+    const x = paddingX + (count <= 1 ? chartWidth / 2 : (i / (count - 1)) * chartWidth);
+    const y = height - paddingY - ((d.value - yMin) / yRange) * chartHeight;
+    return { x, y, ...d };
+  });
+
+  const points1 = getPoints(series1Data);
+  const points2 = getPoints(series2Data);
+
+  const getPathD = (pts: typeof points1) => pts.reduce((acc, p, i) => (i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`), '');
+
+  const path1 = getPathD(points1);
+  const path2 = getPathD(points2);
+
+  const targetY = targetValue !== undefined 
+    ? height - paddingY - ((targetValue - yMin) / yRange) * chartHeight 
+    : null;
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h4 className="text-sm font-black text-[#2D3136]">{title}</h4>
+          {subtitle && <p className="text-xs text-[#6B7280]">{subtitle}</p>}
+        </div>
+        <div className="flex items-center gap-4 text-xs font-bold">
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full inline-block" style={{ backgroundColor: series1Color }} />
+            <span style={{ color: series1Color }}>{series1Name}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full inline-block" style={{ backgroundColor: series2Color }} />
+            <span style={{ color: series2Color }}>{series2Name}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="relative w-full overflow-hidden bg-slate-50/80 rounded-2xl p-3.5 border border-slate-200/80">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-52 overflow-visible">
+          {targetY !== null && targetY >= paddingY && targetY <= height - paddingY && (
+            <g>
+              <line 
+                x1={paddingX} 
+                y1={targetY} 
+                x2={width - paddingX} 
+                y2={targetY} 
+                stroke="#10B981" 
+                strokeWidth="1.5" 
+                strokeDasharray="4 4" 
+                opacity="0.8"
+              />
+              <text x={width - paddingX} y={targetY - 5} fill="#10B981" fontSize="10" fontWeight="bold" textAnchor="end">
+                Cible : {targetValue}%
+              </text>
+            </g>
+          )}
+
+          {path1 && <path d={path1} fill="none" stroke={series1Color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
+          {path2 && <path d={path2} fill="none" stroke={series2Color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
+
+          {points1.map((p, i) => {
+            const isHovered = hoveredIndex === i;
+            return (
+              <g key={`s1-${i}`} className="cursor-pointer" onMouseEnter={() => setHoveredIndex(i)} onMouseLeave={() => setHoveredIndex(null)}>
+                <text x={p.x} y={p.y - 12} fill={series1Color} fontSize="10" fontWeight="bold" textAnchor="middle">
+                  {p.value.toFixed(1)}%
+                </text>
+                <circle cx={p.x} cy={p.y} r={isHovered ? 6 : 4.5} fill={series1Color} stroke="#FFFFFF" strokeWidth="2" />
+                <text x={p.x} y={height - 8} fill="#6B7280" fontSize="9" fontWeight="bold" textAnchor="middle">
+                  {p.label}
+                </text>
+              </g>
+            );
+          })}
+
+          {points2.map((p, i) => {
+            const isHovered = hoveredIndex === i;
+            return (
+              <g key={`s2-${i}`} className="cursor-pointer" onMouseEnter={() => setHoveredIndex(i)} onMouseLeave={() => setHoveredIndex(null)}>
+                <text x={p.x} y={p.y + 16} fill={series2Color} fontSize="10" fontWeight="bold" textAnchor="middle">
+                  {p.value.toFixed(1)}%
+                </text>
+                <circle cx={p.x} cy={p.y} r={isHovered ? 6 : 4.5} fill={series2Color} stroke="#FFFFFF" strokeWidth="2" />
+              </g>
+            );
+          })}
+        </svg>
+
+        {hoveredIndex !== null && series1Data[hoveredIndex] && (() => {
+          const p1 = series1Data[hoveredIndex];
+          const p2 = series2Data[hoveredIndex] || p1;
+          return (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-[#2D3136] text-white text-[11px] p-3 rounded-xl shadow-2xl z-30 pointer-events-none space-y-1 w-72 border border-slate-700">
+              <div className="font-bold text-[#FFAAB4] truncate">{p1.fileName}</div>
+              <div className="text-slate-300 flex justify-between">
+                <span>Date :</span> <span className="font-mono">{p1.date}</span>
+              </div>
+              <div className="text-slate-300 flex justify-between" style={{ color: series1Color }}>
+                <span>{series1Name} :</span> <span className="font-mono font-bold">{p1.value.toFixed(1)}%</span>
+              </div>
+              {series2Data[hoveredIndex] && (
+                <div className="text-slate-300 flex justify-between" style={{ color: series2Color }}>
+                  <span>{series2Name} :</span> <span className="font-mono font-bold">{p2.value.toFixed(1)}%</span>
+                </div>
+              )}
+              <div className="text-slate-300 flex justify-between pt-1 border-t border-slate-600">
+                <span>Volume :</span> <span className="font-mono">{p1.volumeText}</span>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+    </div>
+  );
+}
+
 export interface PtsGroupSummary {
   groupId: string;
   orientations: string;
@@ -334,7 +503,10 @@ function FormattedAssistantMessage({ content }: { content: string }) {
 
 export default function App() {
   const [analysisData, setAnalysisData] = useState<AnalysisResult | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'detail' | 'pts_group' | 'evolution' | 'history'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'detail' | 'pts_group' | 'history'>('overview');
+  const [snapshotToRename, setSnapshotToRename] = useState<KpiSnapshot | null>(null);
+  const [renameInputVal, setRenameInputVal] = useState('');
+  const [isClearHistoryModalOpen, setIsClearHistoryModalOpen] = useState(false);
 
   // PTS Group Tab state & logic
   const [ptsGroupOrientationFilter, setPtsGroupOrientationFilter] = useState<string>('ALL');
@@ -1022,6 +1194,38 @@ ${analysisData.cartonTypes.map(t => `- **${t.name}** : **${t.percentage}%** de c
     }
   };
 
+  const handleConfirmRenameSnapshot = async () => {
+    if (!snapshotToRename || !renameInputVal.trim()) return;
+    const updated = { ...snapshotToRename, fileName: renameInputVal.trim() };
+    try {
+      await saveSnapshotToIndexedDB(updated);
+      setHistorySnapshots(prev => prev.map(s => s.id === updated.id ? updated : s));
+      if (fileName === snapshotToRename.fileName) {
+        setFileName(updated.fileName);
+      }
+      setSnapshotToRename(null);
+      setRenameInputVal('');
+      setToastMessage("Fichier renommé avec succès");
+      setTimeout(() => setToastMessage(null), 3000);
+    } catch (err: any) {
+      alert("Erreur lors du renommage : " + (err.message || err));
+    }
+  };
+
+  const handleConfirmClearHistory = async () => {
+    try {
+      for (const s of historySnapshots) {
+        await deleteSnapshotFromIndexedDB(s.id);
+      }
+      setHistorySnapshots([]);
+      setIsClearHistoryModalOpen(false);
+      setToastMessage("Historique vidé avec succès");
+      setTimeout(() => setToastMessage(null), 3000);
+    } catch (err: any) {
+      alert("Erreur lors de la suppression de l'historique : " + (err.message || err));
+    }
+  };
+
   const handleExportHistory = () => {
     try {
       const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(historySnapshots, null, 2));
@@ -1460,16 +1664,10 @@ ${analysisData.cartonTypes.map(t => `- **${t.name}** : **${t.percentage}%** de c
                 Analyse PTS Group
               </button>
               <button 
-                onClick={() => setActiveTab('evolution')} 
-                className={`px-4 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 ${activeTab === 'evolution' ? 'bg-white text-[#EC008C] shadow-sm font-bold' : 'text-white/90 hover:text-white hover:bg-white/20'}`}
-              >
-                Évolution Historique
-              </button>
-              <button 
                 onClick={() => setActiveTab('history')} 
                 className={`px-4 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 ${activeTab === 'history' ? 'bg-white text-[#EC008C] shadow-sm font-bold' : 'text-white/90 hover:text-white hover:bg-white/20'}`}
               >
-                Gestion Historique
+                Historique
               </button>
             </nav>
           )}
@@ -2708,113 +2906,180 @@ ${analysisData.cartonTypes.map(t => `- **${t.name}** : **${t.percentage}%** de c
               </div>
             )}
 
-            {/* TAB 3: ÉVOLUTION HISTORIQUE */}
-            {activeTab === 'evolution' && (
-              <div className="space-y-8 animate-fadeIn">
-                <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm">
-                  <h3 className="text-xl font-black text-[#2D3136]">Évolution Chronologique des Snapshots</h3>
-                  <p className="text-xs text-[#6B7280]">Suivi comparatif des taux de conformité palettes et cartons au fil des imports.</p>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-[#2D3136] text-white uppercase tracking-wider font-semibold">
-                        <tr>
-                          <th className="px-6 py-4">Période / Mois</th>
-                          <th className="px-6 py-4">Date d'import</th>
-                          <th className="px-6 py-4">Fichier source</th>
-                          <th className="px-6 py-4 text-center">% PTS GROUP MONO</th>
-                          <th className="px-6 py-4 text-center">% PTS ID MONO</th>
-                          <th className="px-6 py-4 text-center">% Palette sans PTS</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 font-mono text-sm">
-                        {chronologicalSnapshots.map((snap) => (
-                          <tr key={snap.id} className="hover:bg-slate-50">
-                            <td className="px-6 py-4 font-bold text-purple-700 bg-purple-50/40">{snap.monthYear}</td>
-                            <td className="px-6 py-4">{snap.date}</td>
-                            <td className="px-6 py-4 font-sans font-medium text-slate-700">{snap.fileName}</td>
-                            <td className="px-6 py-4 text-center font-bold text-[#EC008C]">{snap.paletteMonoPercentage}%</td>
-                            <td className="px-6 py-4 text-center font-bold text-[#8237FA]">{snap.cartonMonoPercentage}%</td>
-                            <td className="px-6 py-4 text-center text-amber-600">{snap.paletteWithoutPtsPercentage}%</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 4: GESTION HISTORIQUE */}
+            {/* TAB: HISTORIQUE UNIFIÉ (2 BLOCS) */}
             {activeTab === 'history' && (
               <div className="space-y-8 animate-fadeIn">
-                <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm flex flex-col md:flex-row items-center justify-between gap-6">
-                  <div>
-                    <h3 className="text-xl font-black text-[#2D3136]">Sauvegarde & Restauration de l'Historique</h3>
-                    <p className="text-xs text-[#6B7280]">Clé de stockage permanente : <code className="font-mono text-purple-700">{STORAGE_KEY}</code></p>
+                
+                {/* BLOC 1 (En haut) — Évolution Historique comparative sur toute la largeur */}
+                <div className="space-y-6">
+                  <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm">
+                    <h3 className="text-xl font-black text-[#2D3136]">Évolution Chronologique Comparative</h3>
+                    <p className="text-xs text-[#6B7280]">Suivi comparatif des taux de conformité palettes (Rose #EC008C) et cartons (Violet #7C3AED) ainsi que des taux d'exclusion.</p>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <button 
-                      onClick={handleExportHistory}
-                      className="flex items-center gap-2 px-5 py-3 bg-[#8237FA] text-white font-bold text-xs rounded-xl shadow-xs"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>Sauvegarder (.json)</span>
-                    </button>
-
-                    <input 
-                      type="file" 
-                      ref={historyInputRef} 
-                      onChange={handleImportHistory} 
-                      accept=".json" 
-                      className="hidden" 
+                  <div className="grid grid-cols-1 gap-6">
+                    {/* Courbe 1 : Fiabilité MONO (%) */}
+                    <ComparativeEvolutionChart
+                      title="Courbe comparative — Fiabilité MONO (%)"
+                      subtitle="Comparaison du taux de palettes mono-groupe et cartons mono-PTS ID au fil des imports"
+                      series1Name="Palettes (% PTS Group Mono)"
+                      series1Data={chronologicalSnapshots.map(s => ({
+                        label: s.fileName.substring(0, 10),
+                        value: s.paletteMonoPercentage,
+                        fileName: s.fileName,
+                        date: s.date,
+                        volumeText: `${s.validPalettesCount.toLocaleString('fr-FR')} palettes valides`
+                      }))}
+                      series1Color="#EC008C"
+                      series2Name="Cartons (% PTS ID Mono)"
+                      series2Data={chronologicalSnapshots.map(s => ({
+                        label: s.fileName.substring(0, 10),
+                        value: s.cartonMonoPercentage,
+                        fileName: s.fileName,
+                        date: s.date,
+                        volumeText: `${s.validCartonsCount.toLocaleString('fr-FR')} cartons valides`
+                      }))}
+                      series2Color="#7C3AED"
+                      targetValue={reliabilityTarget}
                     />
-                    <button 
-                      onClick={() => historyInputRef.current?.click()}
-                      className="flex items-center gap-2 px-5 py-3 bg-slate-100 text-slate-700 font-bold text-xs rounded-xl border border-slate-200 shadow-xs"
-                    >
-                      <Upload className="w-4 h-4" />
-                      <span>Restaurer (.json)</span>
-                    </button>
+
+                    {/* Courbe 2 : Exclusions sans PTS_id (%) */}
+                    <ComparativeEvolutionChart
+                      title="Courbe comparative — Exclusions sans PTS_id (%)"
+                      subtitle="Comparaison du taux d'exclusion des palettes sans PTS vs cartons sans PTS"
+                      series1Name="Palettes sans PTS (%)"
+                      series1Data={chronologicalSnapshots.map(s => ({
+                        label: s.fileName.substring(0, 10),
+                        value: s.paletteWithoutPtsPercentage,
+                        fileName: s.fileName,
+                        date: s.date,
+                        volumeText: `${s.paletteWithoutPtsCount || 0} palettes exclues`
+                      }))}
+                      series1Color="#EC008C"
+                      series2Name="Cartons sans PTS (%)"
+                      series2Data={chronologicalSnapshots.map(s => ({
+                        label: s.fileName.substring(0, 10),
+                        value: s.cartonWithoutPtsPercentage || 0,
+                        fileName: s.fileName,
+                        date: s.date,
+                        volumeText: `${s.cartonWithoutPtsCount || 0} cartons exclus`
+                      }))}
+                      series2Color="#7C3AED"
+                    />
                   </div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-[#2D3136] text-white uppercase tracking-wider font-semibold">
-                        <tr>
-                          <th className="px-6 py-4">Fichier</th>
-                          <th className="px-6 py-4">Date</th>
-                          <th className="px-6 py-4 text-center">Palettes Mono %</th>
-                          <th className="px-6 py-4 text-center">Cartons Mono %</th>
-                          <th className="px-6 py-4 text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 font-mono text-sm">
-                        {historySnapshots.map((snap) => (
-                          <tr key={snap.id} className="hover:bg-slate-50">
-                            <td className="px-6 py-4 font-bold text-slate-900">{snap.fileName}</td>
-                            <td className="px-6 py-4">{snap.date}</td>
-                            <td className="px-6 py-4 text-center text-[#EC008C] font-bold">{snap.paletteMonoPercentage}%</td>
-                            <td className="px-6 py-4 text-center text-[#8237FA] font-bold">{snap.cartonMonoPercentage}%</td>
-                            <td className="px-6 py-4 text-right">
-                              <button 
-                                onClick={() => setSnapshotToDelete(snap)}
-                                className="p-2 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white rounded-xl transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </td>
+                {/* BLOC 2 (En dessous) — Gestion des fichiers & Sauvegarde */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm space-y-6">
+                  <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-black text-[#2D3136]">Gestion des Fichiers & Sauvegarde</h3>
+                      <p className="text-xs text-[#6B7280]">Sauvegardez, restaurez ou nettoyez l'historique de vos analyses stocké dans IndexedDB.</p>
+                    </div>
+
+                    <div className="flex items-center flex-wrap gap-3">
+                      <button 
+                        onClick={handleExportHistory}
+                        className="flex items-center gap-2 px-4 py-2.5 bg-[#7C3AED] hover:bg-purple-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Exporter l'historique (.json)</span>
+                      </button>
+
+                      <input 
+                        type="file" 
+                        ref={historyInputRef} 
+                        onChange={handleImportHistory} 
+                        accept=".json" 
+                        className="hidden" 
+                      />
+                      <button 
+                        onClick={() => historyInputRef.current?.click()}
+                        className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl border border-slate-200 shadow-xs transition-colors"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>Importer un historique (.json)</span>
+                      </button>
+
+                      <button 
+                        onClick={() => setIsClearHistoryModalOpen(true)}
+                        className="flex items-center gap-2 px-4 py-2.5 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs rounded-xl border border-red-200 shadow-xs transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>Vider l'historique</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-[#2D3136] text-white uppercase tracking-wider font-semibold">
+                          <tr>
+                            <th className="px-6 py-4">Période / Nom du fichier</th>
+                            <th className="px-6 py-4">Date d'import</th>
+                            <th className="px-6 py-4 text-center">Palettes MONO (%)</th>
+                            <th className="px-6 py-4 text-center">Cartons MONO (%)</th>
+                            <th className="px-6 py-4 text-center">Sans PTS (Pal. / Cart.)</th>
+                            <th className="px-6 py-4 text-right">Actions</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-mono text-xs">
+                          {[...historySnapshots].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).map((snap) => {
+                            const isActive = fileName === snap.fileName;
+                            return (
+                              <tr key={snap.id} className={`hover:bg-slate-50 transition-colors ${isActive ? 'bg-pink-50/40' : ''}`}>
+                                <td className="px-6 py-4 font-sans font-bold text-slate-900 flex items-center gap-2.5">
+                                  <span className="truncate max-w-[200px]">{snap.fileName}</span>
+                                  {isActive && (
+                                    <span className="px-2 py-0.5 rounded-full bg-[#EC008C] text-white text-[10px] font-bold font-sans uppercase shrink-0">
+                                      Actif
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-6 py-4 text-slate-600">{snap.date}</td>
+                                <td className="px-6 py-4 text-center font-bold text-[#EC008C]">{snap.paletteMonoPercentage}%</td>
+                                <td className="px-6 py-4 text-center font-bold text-[#7C3AED]">{snap.cartonMonoPercentage}%</td>
+                                <td className="px-6 py-4 text-center text-amber-600">{snap.paletteWithoutPtsPercentage}% / {snap.cartonWithoutPtsPercentage || 0}%</td>
+                                <td className="px-6 py-4 text-right">
+                                  <div className="flex items-center justify-end gap-2">
+                                    <button 
+                                      onClick={() => {
+                                        handleSelectSnapshotFile(snap.id);
+                                        setActiveTab('overview');
+                                      }}
+                                      className="px-3 py-1.5 bg-[#2D3136] hover:bg-slate-800 text-white font-sans font-bold text-[11px] rounded-lg shadow-xs"
+                                    >
+                                      Afficher
+                                    </button>
+                                    <button 
+                                      onClick={() => {
+                                        setSnapshotToRename(snap);
+                                        setRenameInputVal(snap.fileName);
+                                      }}
+                                      title="Renommer"
+                                      className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button 
+                                      onClick={() => setSnapshotToDelete(snap)}
+                                      title="Supprimer"
+                                      className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
+
               </div>
             )}
           </>
@@ -2831,6 +3096,40 @@ ${analysisData.cartonTypes.map(t => `- **${t.name}** : **${t.percentage}%** de c
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setSnapshotToDelete(null)} className="px-4 py-2 text-xs font-bold bg-slate-100 rounded-xl">Annuler</button>
               <button onClick={handleConfirmDeleteSnapshot} className="px-4 py-2 text-xs font-bold text-white bg-[#FF1973] rounded-xl">Supprimer</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rename Snapshot Modal */}
+      {snapshotToRename && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-black text-[#2D3136]">Renommer l'analyse</h3>
+            <p className="text-xs text-[#6B7280]">Modifiez le nom ou la période de l'analyse affichée sur les graphiques :</p>
+            <input 
+              type="text"
+              value={renameInputVal}
+              onChange={(e) => setRenameInputVal(e.target.value)}
+              className="w-full px-4 py-3 text-xs bg-slate-50 border border-slate-200 rounded-xl font-semibold"
+            />
+            <div className="flex justify-end gap-3 pt-2">
+              <button onClick={() => setSnapshotToRename(null)} className="px-4 py-2 text-xs font-bold bg-slate-100 rounded-xl">Annuler</button>
+              <button onClick={handleConfirmRenameSnapshot} className="px-4 py-2 text-xs font-bold text-white bg-[#EC008C] rounded-xl">Enregistrer</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clear History Confirmation Modal */}
+      {isClearHistoryModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-black text-[#2D3136]">Vider tout l'historique</h3>
+            <p className="text-xs text-[#6B7280]">Voulez-vous vraiment supprimer définitivement tous les fichiers enregistrés de l'historique IndexedDB ?</p>
+            <div className="flex justify-end gap-3 pt-2">
+              <button onClick={() => setIsClearHistoryModalOpen(false)} className="px-4 py-2 text-xs font-bold bg-slate-100 rounded-xl">Annuler</button>
+              <button onClick={handleConfirmClearHistory} className="px-4 py-2 text-xs font-bold text-white bg-red-600 rounded-xl">Vider l'historique</button>
             </div>
           </div>
         </div>
